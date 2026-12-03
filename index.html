@@ -228,6 +228,7 @@ const CONFIG = {
   donationInterval: 5,        // seconds between donation ticks
   penCostPerCell: 5,
   penShrinkRefund: 0.5,       // share of the price difference paid back when a pen shrinks
+  penDeleteRefund: 0.5,       // share of a pen's price paid back when it is deleted
   sellFactorAdult: 0.6,
   sellFactorBaby: 0.3,
   babyIncomeFactor: 0.5,
@@ -382,6 +383,7 @@ const STRINGS = {
     intro_hint: 'Keep well-being above 0.',
     intro_tip: 'Swipe to move the camera and pinch to zoom. Turn on Building mode to build and resize pens.',
 
+    delete_pen_confirm: 'Delete this pen? You get {refund} money back.',
     pen_title: 'Build this pen?',
     pen_text: '{w} × {h} cells for {cost} money.',
     confirm: 'Confirm', cancel: 'Cancel',
@@ -559,9 +561,13 @@ function checkResize(pen, orig, r) {
   const refund = diff < 0 ? penCost(-diff) * CONFIG.penShrinkRefund : 0;
   return { cost, refund, valid: rectInField(r) && !overlapsAnyPen(r, pen) && cost <= G.money };
 }
+function penDeleteValue(pen) { return penCost(pen.w * pen.h) * CONFIG.penDeleteRefund; }
+/** Remove an empty pen and pay back part of its price. */
 function deletePen(pen) {
-  if (pen.animals.length) return false;
-  G.pens.splice(G.pens.indexOf(pen), 1);
+  const i = G.pens.indexOf(pen);
+  if (i < 0 || pen.animals.length) return false;
+  G.money += penDeleteValue(pen);
+  G.pens.splice(i, 1);
   return true;
 }
 
@@ -2005,7 +2011,19 @@ for (const id of ['btnPen', 'btnEdit']) {
 }
 onTap($('btnPause'), () => { Sound.play('tap'); openPause(); });
 onTap($('trash'), () => {
-  if (UI.selectedPen && deletePen(UI.selectedPen)) { Sound.play('sell'); UI.selectedPen = null; }
+  const pen = UI.selectedPen;
+  if (!pen || pen.animals.length || !G || G.over) return;
+  Sound.play('tap');
+  openDialog({                       // ask first, so a pen is never deleted by accident
+    big: '🗑️',
+    lines: [t('delete_pen_confirm', { refund: +penDeleteValue(pen).toFixed(1) })],
+    buttons: [
+      { label: t('yes'), primary: true, silent: true, action: () => {
+          if (deletePen(pen)) { Sound.play('sell'); UI.selectedPen = null; checkWin(); handleEvents(); }
+        } },
+      { label: t('no') }
+    ]
+  });
 });
 onTap($('btnLevels'), () => { Sound.play('tap'); showScreen('levels'); });
 onTap($('btnBestiary'), () => { Sound.play('tap'); showScreen('bestiary'); });
