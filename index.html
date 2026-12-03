@@ -154,6 +154,27 @@
   .optRow label { width: 90px; font-weight: 700; }
   select { flex: 1; min-height: 48px; font: inherit; font-size: 16px; border-radius: 10px; padding: 0 8px; }
 
+  /* ---------- Tutorial message: guide character + speech bubble over a dimmed game ---------- */
+  #tutor {
+    position: absolute; inset: 0; z-index: 50; background: rgba(0,0,0,.45);
+    display: flex; align-items: flex-end; justify-content: center; padding: 0 var(--pr) 0 var(--pl);
+  }
+  #tutorChar { flex: 0 0 auto; line-height: 0; animation: tutorUp .35s ease-out; }
+  #tutorChar canvas, #tutorChar img { display: block; height: var(--tut-h, 72vh); width: auto; }
+  #tutorBubble {
+    position: relative; align-self: center; margin-left: 16px; padding: 14px 18px;
+    display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center;
+    box-shadow: 0 6px 18px rgba(0,0,0,.4); animation: tutorPop .3s ease-out;
+  }
+  #tutorBubble::before {           /* the little tail pointing at the character */
+    content: ''; position: absolute; left: -11px; top: 50%; width: 18px; height: 18px;
+    transform: translateY(-50%) rotate(45deg); background: inherit; border-left: inherit; border-bottom: inherit;
+  }
+  #tutorBubble.image::before { display: none; }
+  #tutorText { margin: 0; line-height: 1.35; font-weight: 600; }
+  @keyframes tutorUp { from { transform: translateY(40%); opacity: 0; } to { transform: none; opacity: 1; } }
+  @keyframes tutorPop { from { transform: scale(.7); opacity: 0; } to { transform: none; opacity: 1; } }
+
   #rotate {
     position: absolute; inset: 0; z-index: 100; background: #1d3b1d;
     display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
@@ -207,6 +228,12 @@
 
 <!-- Dialog layer (one dialog at a time) -->
 <div id="overlay" class="hidden"><div id="dialog"></div></div>
+
+<!-- Tutorial message -->
+<div id="tutor" class="hidden">
+  <div id="tutorChar"></div>
+  <div id="tutorBubble"><p id="tutorText"></p><button id="tutorOk" class="btn primary" data-i18n="tut_continue"></button></div>
+</div>
 
 <!-- Portrait blocker -->
 <div id="rotate" class="hidden"><div class="big">📱↻</div><div data-i18n="rotate"></div></div>
@@ -282,6 +309,34 @@ const CONFIG = {
 
   defaultVolume: 0.6,
 
+  // TUTORIAL — a guide character with a speech bubble. The game is paused and dimmed while a message shows.
+  // The texts themselves are in STRINGS below (ids starting with "tut_"). The character images are in
+  // CONFIG.art.tutor further down.
+  tutorial: {
+    enabled: true,
+    dim: 0.35,                // how dark the game gets behind a message (0 = not at all, 1 = black)
+    characterHeight: 0.72,    // height of the character as a share of the screen height
+    bubble: {                 // look of the speech bubble
+      background: '#fffdf4',
+      textColor: '#3b2a14',
+      borderColor: '#3b2a14',
+      borderWidth: 3,         // px
+      radius: 18,             // corner roundness, px
+      fontSize: 17,           // px
+      maxWidth: 380,          // px
+      image: ''               // optional picture used as the bubble background instead (stretched to fit), e.g. 'art/bubble.png'
+    },
+    // Every message: which text it shows (an id from STRINGS) and which pose of the character ('wave', 'point' or 'think').
+    messages: {
+      firstPen:     { text: 'tut_first_pen', pose: 'wave' },    // level 1: start of the level
+      placeAnimals: { text: 'tut_place',     pose: 'point' },   // level 1: after the first pen is built
+      buyAnimals:   { text: 'tut_buy',       pose: 'think' },   // level 1: after the starting animals are in a pen
+      moreOptions:  { text: 'tut_more',      pose: 'point' },   // level 1: right after the previous one
+      crowded:      { text: 'tut_crowded',   pose: 'think' },   // once per game: the first crowded pen
+      fear:         { text: 'tut_fear',      pose: 'think' }    // once per game: the first scared pen
+    }
+  },
+
   // UI
   showEditButton: false,      // the separate Edit button is hidden for now; Building mode does both jobs
   animalButtonSize: 56,       // width of the animal buttons on the left, in CSS pixels (try 48 to 112)
@@ -343,6 +398,11 @@ const CONFIG = {
     // Example:  grass: ['art/grass1.png', 'art/grass2.png'],  trees: ['art/oak.png', 'art/pine.png'],
     //           fenceSegment: ['art/fence.png'],  fencePost: ['art/post.png']
     scenery: { grass: [], trees: [], fenceSegment: [], fencePost: [] },
+
+    // TUTORIAL CHARACTER — one image per pose, e.g. wave: ['art/guide_wave.png'].
+    // Shown from about the hips up, standing at the bottom of the screen with the speech bubble to the
+    // right, so the character should look or gesture towards the right. Any size; all poses the same height.
+    tutor: { wave: [], point: [], think: [] },
     treeHeight: 2.1,          // height of a tree image, in tile edge lengths
     fencePostHeight: 0.5      // height of a post image, in tile edge lengths
   },
@@ -414,6 +474,14 @@ const STRINGS = {
     best_fears: 'Fears: {list}', best_nothing: 'nothing',
     best_price: 'Price: {n}', best_income: 'Income: {n} per {s} s',
 
+    tut_continue: 'Got it!',
+    tut_first_pen: 'Welcome! Your animals need a home. Drag across the grass to mark the area for your first pen.',
+    tut_place: 'Nice pen! Now drag your 2 animals from the list on the left into it. An animal can only go into an empty pen or a pen with exactly the same kind of animal.',
+    tut_buy: 'Well done! When you have no animals left in stock, tap an animal on the left to buy more with your donations.',
+    tut_more: 'You can also buy new kinds of animals, build more pens, and change the pens you already have. Turn on Building mode on the right to build or resize.',
+    tut_crowded: 'This pen is too crowded, and the animals feel bad. Drag some of them to the market on the right to sell them, or make the pen bigger.',
+    tut_fear: 'These animals are scared of their neighbours! Most plant-eaters fear predators, so leave some space between their pens.',
+
     toast_build_mode: 'Drag on grass to build a pen. Drag a pen corner to resize it. Tap an empty pen to delete it.',
     toast_pen_not_empty: 'Move the animals out before deleting this pen.',
 
@@ -446,7 +514,8 @@ function t(id, vars) {
    3. SAVE DATA — localStorage with in-memory fallback
    ===================================================================== */
 const Save = {
-  data: { unlocked: [0], completed: [], bestiary: [], volume: CONFIG.defaultVolume, lang: 'en' },
+  data: { unlocked: [0], completed: [], bestiary: [], tutorial: [],   // tutorial: one-time messages already shown
+          volume: CONFIG.defaultVolume, lang: 'en' },
 
   load() {
     try {
@@ -458,6 +527,7 @@ const Save = {
       if (Array.isArray(d.unlocked)) this.data.unlocked = d.unlocked.filter(validLevel);
       if (Array.isArray(d.completed)) this.data.completed = d.completed.filter(validLevel);
       if (Array.isArray(d.bestiary)) this.data.bestiary = d.bestiary.filter(s => CONFIG.animals[s]);
+      if (Array.isArray(d.tutorial)) this.data.tutorial = d.tutorial.filter(s => typeof s === 'string');
       if (typeof d.volume === 'number') this.data.volume = Math.min(1, Math.max(0, d.volume));
       if (typeof d.lang === 'string' && STRINGS[d.lang]) this.data.lang = d.lang;
       if (!this.data.unlocked.includes(0)) this.data.unlocked.push(0);
@@ -502,6 +572,7 @@ function newLevelState(idx) {
     money: L.money, wellBeing: CONFIG.wellBeingStart,
     pens: [], stock, particles: [], events: [],
     donationT: 0, time: 0, nextId: 1,
+    tutStep: idx === 0 ? 0 : -1,   // progress of the level 1 tutorial (-1 = this level has none)
     over: null                 // null | 'win' | 'lose'
   };
 }
@@ -1739,6 +1810,7 @@ function showScreen(name) {
   UI.screen = name;
   for (const id of ['menu', 'levels', 'bestiary']) $(id).classList.toggle('hidden', id !== name);
   $('hud').classList.toggle('hidden', name !== 'game');
+  if (name !== 'game') Tutor.reset();
   if (name === 'levels') buildLevels();
   if (name === 'bestiary') buildBestiary();
 }
@@ -1795,7 +1867,10 @@ function openPenConfirm(r, cost) {
       { label: t('confirm'), primary: true, silent: true, action: () => {
           UI.pendingPen = null;
           // Building mode switches off after a new pen (it stays on after resizing one)
-          if (createPen(r)) { Sound.play('buy'); if (UI.mode === 'build') setMode('build'); }
+          if (createPen(r)) {
+            Sound.play('buy'); if (UI.mode === 'build') setMode('build');
+            if (G.tutStep === 1) { G.tutStep = 2; Tutor.show('placeAnimals'); }
+          }
         } },
       { label: t('cancel'), action: () => { UI.pendingPen = null; } }
     ]
@@ -1894,6 +1969,126 @@ function openOptions(onClose) {
                buttons: [{ label: t('back'), primary: true, action: () => { Save.store(); if (onClose) onClose(); } }] });
 }
 
+/* ----- tutorial messages ----- */
+/** Placeholder guide character, drawn in a 1 × 1.4 box from the hips up. pose: 'wave' | 'point' | 'think'. */
+function drawTutor(g, pose) {
+  const SKIN = '#f3c9a0', SHIRT = '#cdb57c', HAT = '#4f8a3c', HAIR = '#6b4423';
+  g.lineJoin = g.lineCap = 'round';
+  const pen = () => { g.lineWidth = 0.02; g.strokeStyle = OUTLINE; };
+  const arm = (pts, hand) => {                    // sleeve as a thick outlined line, then the hand
+    for (const [w, c] of [[0.17, OUTLINE], [0.13, SHIRT]]) {
+      g.beginPath(); g.moveTo(pts[0], pts[1]);
+      for (let i = 2; i < pts.length; i += 2) g.lineTo(pts[i], pts[i + 1]);
+      g.lineWidth = w; g.strokeStyle = c; g.stroke();
+    }
+    pen();
+    if (hand) { g.beginPath(); g.arc(pts[pts.length - 2], pts[pts.length - 1], 0.075, 0, TAU); g.fillStyle = SKIN; g.fill(); g.stroke(); }
+  };
+  pen();
+  // arm that sits behind the body
+  if (pose === 'wave') arm([0.27, 0.74, 0.17, 1.02, 0.2, 1.28], true);
+  else if (pose === 'point') arm([0.27, 0.74, 0.1, 0.98, 0.26, 1.16], true);
+  // body
+  g.beginPath(); g.moveTo(0.3, 0.64); g.lineTo(0.7, 0.64); g.quadraticCurveTo(0.8, 0.66, 0.8, 0.8);
+  g.lineTo(0.8, 1.42); g.lineTo(0.2, 1.42); g.lineTo(0.2, 0.8); g.quadraticCurveTo(0.2, 0.66, 0.3, 0.64); g.closePath();
+  g.fillStyle = SHIRT; g.fill(); g.stroke();
+  g.fillStyle = '#b79f66'; g.fillRect(0.56, 0.86, 0.15, 0.13); g.strokeRect(0.56, 0.86, 0.15, 0.13);   // pocket
+  g.beginPath(); g.moveTo(0.42, 0.64); g.lineTo(0.5, 0.76); g.lineTo(0.58, 0.64); g.stroke();          // collar
+  // neck and head
+  g.fillStyle = SKIN; g.fillRect(0.44, 0.52, 0.12, 0.14); g.strokeRect(0.44, 0.52, 0.12, 0.14);
+  g.beginPath(); g.arc(0.5, 0.36, 0.2, 0, TAU); g.fillStyle = SKIN; g.fill(); g.stroke();
+  g.beginPath(); g.arc(0.5, 0.33, 0.2, Math.PI * 1.02, Math.PI * 1.98); g.lineTo(0.66, 0.3); g.quadraticCurveTo(0.5, 0.22, 0.34, 0.3); g.closePath();
+  g.fillStyle = HAIR; g.fill(); g.stroke();
+  // ranger hat
+  g.beginPath(); g.moveTo(0.35, 0.2); g.quadraticCurveTo(0.36, 0.04, 0.5, 0.04); g.quadraticCurveTo(0.64, 0.04, 0.65, 0.2); g.closePath();
+  g.fillStyle = HAT; g.fill(); g.stroke();
+  g.beginPath(); g.ellipse(0.5, 0.2, 0.31, 0.055, 0, 0, TAU); g.fillStyle = HAT; g.fill(); g.stroke();
+  // face
+  g.fillStyle = OUTLINE;
+  for (const x of [0.43, 0.59]) { g.beginPath(); g.arc(x, 0.37, 0.022, 0, TAU); g.fill(); }
+  g.beginPath(); g.arc(0.51, 0.42, 0.075, 0.15 * Math.PI, 0.85 * Math.PI); g.stroke();
+  g.fillStyle = 'rgba(230,120,110,.45)';
+  for (const x of [0.37, 0.65]) { g.beginPath(); g.arc(x, 0.44, 0.035, 0, TAU); g.fill(); }
+  // arms in front
+  if (pose === 'wave') arm([0.73, 0.74, 0.92, 0.6, 0.9, 0.3], true);
+  else if (pose === 'point') {
+    arm([0.73, 0.74, 0.86, 0.84, 0.99, 0.8], true);
+    g.beginPath(); g.moveTo(1.02, 0.79); g.lineTo(1.1, 0.77); g.lineWidth = 0.05; g.strokeStyle = OUTLINE; g.stroke();
+    g.lineWidth = 0.028; g.strokeStyle = SKIN; g.stroke(); pen();
+  } else {                                        // think: one arm folded, one hand at the chin
+    arm([0.27, 0.76, 0.3, 1.04, 0.6, 1.06], true);
+    arm([0.73, 0.76, 0.78, 1.02, 0.62, 0.6], true);
+  }
+}
+
+const Tutor = {
+  queue: [],       // messages waiting for the current one to be closed
+  current: null,
+
+  seen(id) { return Save.data.tutorial.includes(id); },
+  /** Show a message (or line it up behind whatever is on screen). */
+  show(id) {
+    if (!CONFIG.tutorial.enabled || !CONFIG.tutorial.messages[id]) return;
+    if (UI.dialog) { this.queue.push(id); return; }
+    const T = CONFIG.tutorial, msg = T.messages[id], B = T.bubble;
+    cancelDrag();
+    this.current = id;
+    UI.dialog = { tutorial: id };                 // counts as a dialog: pauses the game and blocks the field
+
+    // character: artist image if there is one, otherwise the placeholder drawing
+    const holder = $('tutorChar'), art = Art.list('tutor.' + msg.pose);
+    holder.textContent = '';
+    if (art) { const im = document.createElement('img'); im.src = art[0].src; im.alt = ''; holder.appendChild(im); }
+    else {
+      const cv = makeCanvas(440, 560), g = cv.getContext('2d');
+      g.scale(400, 400); drawTutor(g, msg.pose);
+      holder.appendChild(cv);
+    }
+    // bubble look, straight from CONFIG.tutorial.bubble
+    const b = $('tutorBubble').style;
+    b.maxWidth = B.maxWidth + 'px'; b.color = B.textColor; b.fontSize = B.fontSize + 'px';
+    b.borderRadius = B.radius + 'px';
+    $('tutorBubble').classList.toggle('image', !!B.image);
+    if (B.image) { b.background = 'url("' + B.image + '") center / 100% 100% no-repeat'; b.border = 'none'; b.boxShadow = 'none'; }
+    else { b.background = B.background; b.border = B.borderWidth + 'px solid ' + B.borderColor; b.boxShadow = ''; }
+    $('tutorText').textContent = t(msg.text);
+    $('tutorOk').textContent = t('tut_continue');
+    const box = $('tutor');
+    box.style.background = 'rgba(0,0,0,' + T.dim + ')';
+    box.style.setProperty('--tut-h', (T.characterHeight * 100) + 'vh');
+    box.classList.remove('hidden');
+    Sound.play('birth');
+  },
+  /** The Continue button: back to the game, or on to the next waiting message. */
+  close() {
+    if (!this.current) return;
+    this.current = null; UI.dialog = null;
+    $('tutor').classList.add('hidden');
+    const next = this.queue.shift();
+    if (next) this.show(next);
+  },
+  reset() {
+    this.queue.length = 0;
+    if (this.current) { this.current = null; UI.dialog = null; }
+    $('tutor').classList.add('hidden');
+  },
+  /** Called every frame while the game runs: starts messages whose moment has come. */
+  watch() {
+    if (!CONFIG.tutorial.enabled || !G || G.over || UI.dialog || UI.drag) return;
+    if (this.queue.length) { this.show(this.queue.shift()); return; }
+    let inPens = 0, crowded = false, scared = false;
+    for (const p of G.pens) { inPens += p.animals.length; crowded = crowded || p.crowded; scared = scared || p.scared; }
+    if (G.tutStep === 2 && inPens >= 2) {         // level 1: the starting animals have a home
+      G.tutStep = 3;
+      this.show('buyAnimals'); this.show('moreOptions');
+    }
+    for (const [id, now] of [['crowded', crowded], ['fear', scared]]) {     // shown once per game
+      if (now && !this.seen(id)) { Save.data.tutorial.push(id); Save.store(); this.show(id); }
+    }
+  }
+};
+onTap($('tutorOk'), () => { Sound.play('tap'); Tutor.close(); });
+
 /* ----- level select and bestiary ----- */
 function buildLevels() {
   const line = $('levelLine');
@@ -1932,7 +2127,7 @@ function buildBestiary() {
 
 /* ----- level flow ----- */
 function startLevel(idx) {
-  closeDialog();
+  closeDialog(); Tutor.reset();
   UI.drag = null; UI.selectedPen = null; UI.pendingPen = null;
   UI.mode = 'build';            // every level starts in Building mode, ready for the first pen
   G = newLevelState(idx);
@@ -1948,7 +2143,9 @@ function startLevel(idx) {
   openDialog({
     title: t('level_n', { n: idx + 1 }),
     lines: [goalDescription(G.level), t('intro_hint'), t('intro_tip')],
-    buttons: [{ label: t('start'), primary: true }]
+    buttons: [{ label: t('start'), primary: true, action: () => {
+      if (G.tutStep === 0) { G.tutStep = 1; Tutor.show('firstPen'); }
+    } }]
   });
 }
 
@@ -2121,6 +2318,7 @@ const Art = {
       add('animal.' + sp + '.idle', def.idle); add('animal.' + sp + '.walk', def.walk); add('animal.' + sp + '.action', def.action);
     }
     for (const name of ['grass', 'trees', 'fenceSegment', 'fencePost']) add('scenery.' + name, (A.scenery || {})[name]);
+    for (const pose of ['wave', 'point', 'think']) add('tutor.' + pose, (A.tutor || {})[pose]);
     for (const key in this.lists) this.lists[key].forEach((src, i) => {
       const im = new Image();
       im.onload = () => { this.loaded[key][i] = im; clearTimeout(this.timer); this.timer = setTimeout(() => this.refresh(), 60); };
@@ -2216,6 +2414,7 @@ function frame(now) {
     }
     handleEvents();
     if (!G) return;
+    Tutor.watch();
   }
   render();
   updateHud();
