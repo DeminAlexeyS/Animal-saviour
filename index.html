@@ -103,7 +103,7 @@
   #menuAnimals { display: flex; gap: 6px; align-items: flex-end; }
   /* Pen buttons on the right side */
   #btnEdit { position: absolute; right: var(--pr); top: 50%; transform: translateY(-50%); }
-  #btnPen { position: absolute; right: var(--pr); bottom: var(--pb); }
+  #btnPen { position: absolute; right: var(--pr); bottom: var(--pb); max-width: 112px; white-space: normal; text-align: left; line-height: 1.15; padding: 6px 10px; }
 
   #topCenter { position: absolute; left: 50%; top: var(--pt); transform: translateX(-50%); width: min(38vw, 260px); text-align: center; pointer-events: none !important; text-shadow: 0 1px 2px rgba(0,0,0,.8); }
   #wbRow { display: flex; align-items: center; gap: 6px; font-weight: 800; font-size: 16px; }
@@ -178,7 +178,7 @@
     <button id="btnPause" class="btn">⏸</button>
   </div>
   <button id="btnEdit" class="btn"><span>✏️</span><span data-i18n="btn_edit"></span></button>
-  <button id="btnPen" class="btn"><span>🔨</span><span data-i18n="btn_new_pen"></span></button>
+  <button id="btnPen" class="btn"><span>🔨</span><span data-i18n="btn_build"></span></button>
   <div id="sell" class="hidden"><span>💰</span><small data-i18n="sell"></small></div>
   <button id="trash" class="btn hidden">🗑️</button>
   <div id="toast"></div>
@@ -273,8 +273,6 @@ const CONFIG = {
   pickRadius: 26,             // how close a press must be to grab an animal
   handleRadius: 26,           // how close a press must be to grab a pen corner
   tapSlop: 10,                // movement below this still counts as a tap
-  cornerRadiusMin: 14,        // grab zone around a pen corner in normal play
-  cornerRadiusMax: 26,
 
   // Camera
   isoRatio: 0.56,             // tile height / tile width on screen; lower = camera closer to the ground
@@ -284,6 +282,7 @@ const CONFIG = {
   defaultVolume: 0.6,
 
   // UI
+  showEditButton: false,      // the separate Edit button is hidden for now; Building mode does both jobs
   animalButtonSize: 56,       // width of the animal buttons on the left, in CSS pixels (try 48 to 112)
 
   // Animals: price / income per donation tick / species they fear
@@ -352,13 +351,13 @@ const CONFIG = {
     { cols: 8,  rows: 6,  money: 100, stock: { chicken: 2 },  species: ['chicken', 'rabbit'],
       goal: { type: 'money', amount: 300 } },
     { cols: 10, rows: 7,  money: 150, stock: { rabbit: 2 },   species: ['chicken', 'rabbit', 'deer'],
-      goal: { type: 'animals', species: 'rabbit', amount: 15 } },
+      goal: { type: 'animals', species: 'rabbit', amount: 6 } },
     { cols: 12, rows: 8,  money: 250, stock: { deer: 2 },     species: ['chicken', 'rabbit', 'deer', 'wolf'],
-      goal: { type: 'money', amount: 1000 } },
+      goal: { type: 'money', amount: 800 } },
     { cols: 14, rows: 9,  money: 400, stock: { wolf: 2 },     species: ['chicken', 'rabbit', 'deer', 'wolf', 'tiger'],
-      goal: { type: 'animals', species: 'tiger', amount: 15 } },
+      goal: { type: 'animals', species: 'tiger', amount: 3 } },
     { cols: 16, rows: 10, money: 600, stock: { elephant: 2 }, species: ['chicken', 'rabbit', 'deer', 'wolf', 'tiger', 'elephant'],
-      goal: { type: 'money', amount: 4000 } }
+      goal: { type: 'money', amount: 3000 } }
   ]
 };
 
@@ -373,7 +372,7 @@ const STRINGS = {
     menu_levels: 'Levels', menu_options: 'Options', menu_bestiary: 'Bestiary',
     back: 'Back', menu: 'Menu',
 
-    btn_edit: 'Edit', btn_new_pen: 'New pen', sell: 'Sell',
+    btn_edit: 'Edit', btn_build: 'Building mode', sell: 'Sell',
 
     level_n: 'Level {n}', start: 'Start',
     goal_money: 'Money {cur} / {goal}',
@@ -381,7 +380,7 @@ const STRINGS = {
     goal_money_desc: 'Goal: reach {goal} money.',
     goal_animals_desc: 'Goal: have {goal} adult {animals} in pens.',
     intro_hint: 'Keep well-being above 0.',
-    intro_tip: 'Drag on empty grass to build a pen, drag a pen corner to resize it, pinch with two fingers to zoom.',
+    intro_tip: 'Swipe to move the camera and pinch to zoom. Turn on Building mode to build and resize pens.',
 
     pen_title: 'Build this pen?',
     pen_text: '{w} × {h} cells for {cost} money.',
@@ -413,8 +412,7 @@ const STRINGS = {
     best_fears: 'Fears: {list}', best_nothing: 'nothing',
     best_price: 'Price: {n}', best_income: 'Income: {n} per {s} s',
 
-    toast_pen_mode: 'Drag on the field to draw a pen.',
-    toast_edit_mode: 'Drag a corner to resize. Tap an empty pen to delete it.',
+    toast_build_mode: 'Drag on grass to build a pen. Drag a pen corner to resize it. Tap an empty pen to delete it.',
     toast_pen_not_empty: 'Move the animals out before deleting this pen.',
 
     name_chicken: 'Chicken',   names_chicken: 'Chickens',
@@ -479,7 +477,7 @@ let G = null;
 /** UI state: which screen, which mode, what the finger is doing. */
 const UI = {
   screen: 'menu',     // 'menu' | 'levels' | 'bestiary' | 'game'
-  mode: null,         // null | 'pen' | 'edit'
+  mode: null,         // null = normal play | 'build' = Building mode (build, resize and delete pens)
   dialog: null,       // the open dialog spec, or null
   rotate: false,      // portrait blocker visible
   drag: null,         // current drag gesture (see section 6)
@@ -982,25 +980,11 @@ function handlePoints(p) {
   ];
 }
 function findHandle(px, py) {
-  let best = null, bestD = CONFIG.handleRadius;
+  // the grab zone shrinks with the tiles so that the middle of a small pen stays free for taps
+  let best = null, bestD = clamp(View.field.cell * 0.45, 14, CONFIG.handleRadius);
   for (const p of G.pens) for (const h of handlePoints(p)) {
     const d = Math.hypot(h.x - px, h.y - py);
     if (d < bestD) { bestD = d; best = { pen: p, fx: h.fx, fy: h.fy }; }
-  }
-  return best;
-}
-
-/** Normal play: a press inside a pen, close to one of its corners, grabs that corner. */
-function findCorner(px, py) {
-  const c = View.field.cell, f = toField(px, py), p = penAtCell(f.cx, f.cy);
-  if (!p) return null;
-  const r = Math.min(clamp(c * 0.4, CONFIG.cornerRadiusMin, CONFIG.cornerRadiusMax), c * 0.45);
-  const xs = [p.x, p.x + p.w], ys = [p.y, p.y + p.h];
-  const hs = handlePoints(p);
-  let best = null;
-  for (let i = 0; i < 4; i++) {
-    const d = Math.hypot(sx(xs[i % 2], ys[i >> 1]) - px, sy(xs[i % 2], ys[i >> 1]) - py);
-    if (d < r && (!best || d < best.dist)) best = { pen: p, fx: hs[i].fx, fy: hs[i].fy, dist: d };
   }
   return best;
 }
@@ -1010,37 +994,33 @@ canvas.addEventListener('pointerdown', e => {
   if (!canMoveCamera()) return;
   try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* not critical */ }
   const px = e.clientX, py = e.clientY, f = toField(px, py);
-  const inField = cellInField(f.cx, f.cy), emptyCell = inField && !penAtCell(f.cx, f.cy);
 
-  // armed = the preview shows at once (New pen button); otherwise only after the finger slides
-  const startPen = armed => {
-    UI.drag = { kind: 'newpen', sx: f.cx, sy: f.cy, cx: f.cx, cy: f.cy, px0: px, py0: py, armed };
-  };
-  const startCorner = h => {
-    const p = h.pen;
-    UI.selectedPen = null;
-    UI.drag = { kind: 'corner', pen: p, fx: h.fx, fy: h.fy, orig: { x: p.x, y: p.y, w: p.w, h: p.h },
-                rect: { x: p.x, y: p.y, w: p.w, h: p.h }, valid: true, cost: 0, refund: 0 };
-  };
-
-  if (UI.mode === 'pen') { if (inField) startPen(true); return; }
-  if (UI.mode === 'edit') {
+  if (UI.mode === 'build') {
+    // Building mode: a pen corner resizes, empty grass starts a new pen, anything else is a tap or a camera swipe.
     const h = findHandle(px, py);
-    if (h) startCorner(h);
-    else if (emptyCell) startPen(false);
-    else UI.drag = { kind: 'tap', sx: px, sy: py, pen: penAtCell(f.cx, f.cy) };
+    if (h) {
+      const p = h.pen;
+      UI.selectedPen = null;
+      UI.drag = { kind: 'corner', sx: px, sy: py, pen: p, fx: h.fx, fy: h.fy, orig: { x: p.x, y: p.y, w: p.w, h: p.h },
+                  rect: { x: p.x, y: p.y, w: p.w, h: p.h }, valid: true, cost: 0, refund: 0 };
+    } else if (cellInField(f.cx, f.cy) && !penAtCell(f.cx, f.cy)) {
+      UI.drag = { kind: 'newpen', sx: f.cx, sy: f.cy, cx: f.cx, cy: f.cy };
+    } else {
+      UI.drag = { kind: 'tap', sx: px, sy: py, px, py, pen: penAtCell(f.cx, f.cy) };   // tap selects a pen; sliding pans
+    }
     return;
   }
 
-  // Normal play: grab an animal, grab a pen corner, or start a new pen on empty grass.
-  const hit = findAnimal(px, py), corner = findCorner(px, py);
-  if (hit && (!corner || hit.dist <= corner.dist)) {
+  // Normal play: grab an animal, otherwise the swipe moves the camera (when zoomed in).
+  const hit = findAnimal(px, py);
+  if (hit) {
     hit.animal.held = true; hit.animal.moving = false; hit.animal.acting = false;
     if (hit.pen.court && (hit.pen.court.a === hit.animal || hit.pen.court.b === hit.animal)) cancelCourtship(hit.pen);
     UI.drag = { kind: 'animal', pen: hit.pen, animal: hit.animal, species: hit.animal.species, px, py };
     Sound.play('tap');
-  } else if (corner) startCorner(corner);
-  else if (emptyCell) startPen(false);
+  } else {
+    UI.drag = { kind: 'pan', px, py };
+  }
 });
 
 /** Called from the panel: press on a species icon. */
@@ -1060,7 +1040,8 @@ function dragMove(px, py) {
   if (!d || !G) return;
   if (d.kind === 'newpen') {
     const f = toField(px, py); d.cx = f.cx; d.cy = f.cy;
-    if (!d.armed && Math.hypot(px - d.px0, py - d.py0) > CONFIG.tapSlop) d.armed = true;
+  } else if (d.kind === 'tap') {
+    if (Math.hypot(px - d.sx, py - d.sy) > CONFIG.tapSlop) { d.kind = 'pan'; d.px = px; d.py = py; }   // it was a swipe, not a tap
   } else if (d.kind === 'pan') {
     View.field.ox += px - d.px; View.field.oy += py - d.py;
     d.px = px; d.py = py;
@@ -1104,11 +1085,10 @@ function dragEnd(px, py) {
   if (!G) return;
 
   if (d.kind === 'newpen') {
-    if (!d.armed) { if (UI.mode === 'edit') UI.selectedPen = null; return; }   // just a tap on grass
     const r = rectFromCells(d.sx, d.sy, d.cx, d.cy);
     const info = checkNewPen(r);
     if (info.valid) { UI.pendingPen = r; openPenConfirm(r, info.cost); }
-    // invalid rectangle: cancelled silently, pen mode stays on
+    // invalid rectangle: cancelled silently; Building mode stays on
   } else if (d.kind === 'corner') {
     const changed = d.valid && (d.rect.x !== d.orig.x || d.rect.y !== d.orig.y || d.rect.w !== d.orig.w || d.rect.h !== d.orig.h);
     if (changed) {
@@ -1118,15 +1098,10 @@ function dragEnd(px, py) {
       checkWin(); handleEvents();
     } else {
       Object.assign(d.pen, d.orig);   // snap back
+      if (Math.hypot(px - d.sx, py - d.sy) <= CONFIG.tapSlop) selectPen(d.pen);   // a tap on a corner still selects the pen
     }
   } else if (d.kind === 'tap') {
-    if (Math.hypot(px - d.sx, py - d.sy) <= CONFIG.tapSlop) {
-      UI.selectedPen = (d.pen && d.pen !== UI.selectedPen) ? d.pen : null;
-      if (UI.selectedPen) {
-        Sound.play('tap');
-        if (UI.selectedPen.animals.length) showToast(t('toast_pen_not_empty'));
-      }
-    }
+    if (Math.hypot(px - d.sx, py - d.sy) <= CONFIG.tapSlop) selectPen(d.pen);
   } else if (d.kind === 'animal') {
     d.animal.held = false;
     const target = dropTarget(px, py);
@@ -1149,6 +1124,15 @@ function dragEnd(px, py) {
       Sound.play('drop'); refreshPanel(); checkWin(); handleEvents();
     }
     // grass or a pen of another species: the animal disappears, stock unchanged
+  }
+}
+
+/** Building mode: tapping a pen selects it (an empty one then shows the trash icon); tapping it again or elsewhere deselects. */
+function selectPen(pen) {
+  UI.selectedPen = (pen && pen !== UI.selectedPen) ? pen : null;
+  if (UI.selectedPen) {
+    Sound.play('tap');
+    if (UI.selectedPen.animals.length) showToast(t('toast_pen_not_empty'));
   }
 }
 
@@ -1210,9 +1194,9 @@ function resize() {
 function layoutField() {
   if (!G) return;
   // free space between the animal list (left), the pen buttons (right) and the top bar
-  const pr = $('panel').getBoundingClientRect(), er = $('btnEdit').getBoundingClientRect(), nr = $('btnPen').getBoundingClientRect();
+  const pr = $('panel').getBoundingClientRect(), nr = $('btnPen').getBoundingClientRect();
   const left = (pr.width > 0 ? pr.right : 64) + 8;
-  const right = (er.width > 0 ? View.w - Math.min(er.left, nr.left) : 110) + 8;
+  const right = (nr.width > 0 ? View.w - nr.left : 120) + 8;
   const tc = $('topCenter').getBoundingClientRect();
   const headroom = 14;                               // room above the back corner for fences and animals
   const top = (tc.height > 0 ? tc.bottom : 52) + 6 + headroom;
@@ -1660,7 +1644,7 @@ function render() {
   ctx.globalAlpha = 1;
 
   // New pen preview (while drawing, and while its confirm dialog is open)
-  if (d && d.kind === 'newpen' && d.armed) {
+  if (d && d.kind === 'newpen') {
     const r = rectFromCells(d.sx, d.sy, d.cx, d.cy), info = checkNewPen(r);
     drawPreview(r, info.valid, info.cost);
   } else if (UI.pendingPen) {
@@ -1669,7 +1653,7 @@ function render() {
 
   // Pen editing: selection, resize feedback, corner handles
   const resizing = d && d.kind === 'corner';
-  if (UI.mode === 'edit' && UI.selectedPen) {
+  if (UI.mode === 'build' && UI.selectedPen) {
     rectPath(UI.selectedPen);
     ctx.strokeStyle = '#ffd34d'; ctx.lineWidth = 4; ctx.lineJoin = 'round'; ctx.stroke();
   }
@@ -1685,10 +1669,9 @@ function render() {
     if (d.cost > 0) label(t('cost_label', { n: d.cost }), lx, ly, d.valid ? '#fff' : '#ffb3ad');
     else if (d.refund > 0 && d.valid) label(t('refund_label', { n: d.refund }), lx, ly, '#c9ffb0');
   }
-  if (UI.mode === 'edit' || resizing) {
+  if (UI.mode === 'build' || resizing) {
     const hr = Math.max(7, Math.min(11, c * 0.26));
     for (const p of G.pens) {
-      if (UI.mode !== 'edit' && p !== d.pen) continue;   // outside edit mode only the pen being resized shows handles
       for (const h of handlePoints(p)) {
         ctx.beginPath(); ctx.arc(h.x, h.y, hr, 0, TAU);
         ctx.fillStyle = '#fff'; ctx.fill();
@@ -1805,7 +1788,8 @@ function openPenConfirm(r, cost) {
     buttons: [
       { label: t('confirm'), primary: true, silent: true, action: () => {
           UI.pendingPen = null;
-          if (createPen(r)) { Sound.play('buy'); if (UI.mode === 'pen') setMode(null); }
+          // Building mode switches off after a new pen (it stays on after resizing one)
+          if (createPen(r)) { Sound.play('buy'); if (UI.mode === 'build') setMode('build'); }
         } },
       { label: t('cancel'), action: () => { UI.pendingPen = null; } }
     ]
@@ -1943,7 +1927,8 @@ function buildBestiary() {
 /* ----- level flow ----- */
 function startLevel(idx) {
   closeDialog();
-  UI.drag = null; UI.mode = null; UI.selectedPen = null; UI.pendingPen = null;
+  UI.drag = null; UI.selectedPen = null; UI.pendingPen = null;
+  UI.mode = 'build';            // every level starts in Building mode, ready for the first pen
   G = newLevelState(idx);
   for (const sp of G.level.species) if (!Save.data.bestiary.includes(sp)) Save.data.bestiary.push(sp);
   Save.store();
@@ -2002,10 +1987,10 @@ function handleEvents() {
   }
 }
 
-/* ----- modes: pen creation, edit mode, animals panel (only one at a time) ----- */
+/* ----- Building mode on/off ----- */
 function syncModeButtons() {
-  $('btnPen').classList.toggle('active', UI.mode === 'pen');
-  $('btnEdit').classList.toggle('active', UI.mode === 'edit');
+  $('btnPen').classList.toggle('active', UI.mode === 'build');
+  $('btnEdit').classList.toggle('active', UI.mode === 'build');
 }
 function setMode(mode) {
   if (!G || G.over) return;
@@ -2014,8 +1999,10 @@ function setMode(mode) {
   UI.selectedPen = null;
   syncModeButtons();
 }
-onTap($('btnPen'), () => { Sound.play('tap'); setMode('pen'); if (UI.mode === 'pen') showToast(t('toast_pen_mode')); });
-onTap($('btnEdit'), () => { Sound.play('tap'); setMode('edit'); if (UI.mode === 'edit' && G.pens.length) showToast(t('toast_edit_mode')); });
+// Building mode: one switch for building, resizing and deleting pens. (The hidden Edit button does the same.)
+for (const id of ['btnPen', 'btnEdit']) {
+  onTap($(id), () => { Sound.play('tap'); setMode('build'); if (UI.mode === 'build') showToast(t('toast_build_mode')); });
+}
 onTap($('btnPause'), () => { Sound.play('tap'); openPause(); });
 onTap($('trash'), () => {
   if (UI.selectedPen && deletePen(UI.selectedPen)) { Sound.play('sell'); UI.selectedPen = null; }
@@ -2079,7 +2066,7 @@ function updateHud() {
   if (L.carrying !== carrying) {      // the Sell icon takes the place of the pen buttons while carrying
     L.carrying = carrying;
     $('sell').classList.toggle('hidden', !carrying);
-    $('btnEdit').classList.toggle('hidden', carrying); $('btnPen').classList.toggle('hidden', carrying);
+    $('btnEdit').classList.toggle('hidden', carrying || !CONFIG.showEditButton); $('btnPen').classList.toggle('hidden', carrying);
   }
   const target = carrying ? dropTarget(d.px, d.py) : null;
   if (L.target !== target) {
@@ -2089,7 +2076,7 @@ function updateHud() {
   }
 
   // Trash icon: over the selected pen, only if it is empty
-  const sel = UI.mode === 'edit' ? UI.selectedPen : null;
+  const sel = UI.mode === 'build' ? UI.selectedPen : null;
   const showTrash = !!sel && sel.animals.length === 0;
   const pos = showTrash ? rectCentre(sel) : null;
   const key = showTrash ? pos.x + ',' + pos.y : '';
@@ -2224,6 +2211,7 @@ document.addEventListener('visibilitychange', () => {
 
 Save.load();
 document.documentElement.style.setProperty('--icon', CONFIG.animalButtonSize + 'px');
+$('btnEdit').classList.toggle('hidden', !CONFIG.showEditButton);
 Art.load();
 buildMenuArt();
 applyStaticStrings();
